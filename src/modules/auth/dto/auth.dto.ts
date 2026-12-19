@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, IsEmail, IsOptional, IsBoolean, IsArray, ValidateNested } from 'class-validator';
+import { IsString, IsEmail, IsOptional, IsBoolean, IsArray, ValidateNested,MinLength } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class RegisterSkillDto {
@@ -85,3 +85,21 @@ export class RefreshTokenDto {
   @IsString()
   refreshToken: string;
 }
+export class ForgotPasswordDto {
+  @IsEmail()
+  email: string;
+}
+
+// reset-password.dto.ts
+export class ResetPasswordDto {
+  @IsEmail()
+  email: string;
+
+  @IsString()
+  code: string;
+
+  @IsString()
+  @MinLength(6)
+  newPassword: string;
+}
+

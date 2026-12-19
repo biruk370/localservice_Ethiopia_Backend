@@ -14,12 +14,31 @@ export class BookingsService {
     private userRepository: Repository<User>,
   ) {}
 
-  async findAllMine(userId: string, role: 'customer' | 'provider') {
-    const where = role === 'customer' ? { customerId: userId } : { providerId: userId };
-    return this.bookingRepository.find({
+    async findAllMine(userId: string, role: 'customer' | 'provider') {
+    const where =
+      role === 'customer' ? { customerId: userId } : { providerId: userId };
+    const bookings = await this.bookingRepository.find({
       where,
       order: { updatedAt: 'DESC' },
     });
+
+    const paymentRepo = this.bookingRepository.manager.getRepository('Payment');
+    const payments = await paymentRepo.find({
+      select: { bookingId: true, status: true },
+    });
+
+    const statusMap = new Map<string, string>();
+    for (const p of payments as Array<{ bookingId: string; status: string }>) {
+      const prev = statusMap.get(p.bookingId);
+      if (p.status === 'paid' || !prev) {
+        statusMap.set(p.bookingId, p.status);
+      }
+    }
+
+    return bookings.map((b) => ({
+      ...b,
+      paymentStatus: statusMap.get(b.id) ?? null,
+    }));
   }
 
   async findOne(id: string, userId: string) {
@@ -28,8 +47,23 @@ export class BookingsService {
     if (booking.customerId !== userId && booking.providerId !== userId) {
       throw new ForbiddenException('Not authorized to view this booking');
     }
-    return booking;
+
+    const paymentRepo = this.bookingRepository.manager.getRepository('Payment');
+    const payments = (await paymentRepo.find({
+      where: { bookingId: booking.id },
+      select: { status: true },
+    })) as Array<{ status: string }>;
+
+    const paymentStatus = payments.some((p) => p.status === 'paid')
+      ? 'paid'
+      : (payments[0]?.status ?? null);
+
+    return {
+      ...booking,
+      paymentStatus,
+    };
   }
+
 
   async updateStatus(id: string, userId: string, dto: UpdateBookingStatusDto) {
     const booking = await this.bookingRepository.findOne({ where: { id } });

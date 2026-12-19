@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException,ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from './entities/user.entity';
@@ -24,13 +24,21 @@ export class UsersService {
   }
 
   async updateMe(id: string, dto: UpdateProfileDto) {
+    const user = await this.findMe(id);
+    if (dto.isProviderActive === true && !user.isVerified) {
+  throw new ForbiddenException(
+    'Your provider account is pending admin approval.',
+  );
+}
+
     await this.userRepository.update(id, dto);
     return this.findMe(id);
   }
 
   async findProviders(query: { categoryId?: string; subCity?: string; search?: string }) {
     const qb = this.userRepository.createQueryBuilder('user')
-      .where('user.isProviderActive = :isActive', { isActive: true });
+      .where('user.isProviderActive = :isActive', { isActive: true })
+      .andWhere('user.isVerified = :isVerified', { isVerified: true });
 
     if (query.categoryId) {
       qb.innerJoin('user_skills', 'skill', 'skill.user_id = user.id')
@@ -40,8 +48,7 @@ export class UsersService {
     if (query.subCity) {
       qb.andWhere('user.subCity = :subCity', { subCity: query.subCity });
     }
-
-    if (query.search) {
+    if (query.search && query.search.trim().length > 0) {
       qb.andWhere('(user.fullName ILIKE :search OR user.bio ILIKE :search)', { search: `%${query.search}%` });
     }
 
@@ -49,7 +56,6 @@ export class UsersService {
     
     return Promise.all(users.map(u => this.getServiceProviderDetail(u.id)));
   }
-
   async getServiceProviderDetail(id: string) {
     const user = await this.userRepository.findOne({ where: { id } });
     if (!user) throw new NotFoundException('Provider not found');

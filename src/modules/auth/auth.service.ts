@@ -1,7 +1,7 @@
-import { Injectable, UnauthorizedException, ConflictException } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ConflictException,BadRequestException,ForbiddenException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import * as argon2 from 'argon2';
 import { ConfigService } from '@nestjs/config';
 import { User } from '../users/entities/user.entity';
@@ -11,6 +11,10 @@ import { ServiceCategory } from '../categories/entities/category.entity';
 import { RegisterDto, LoginDto, VerifyOtpDto, RefreshTokenDto } from './dto/auth.dto';
 import { SmsService } from './sms.service';
 import { normalizePhone } from '../../common/utils/phone-normalizer';
+import { createHash, randomInt } from 'crypto';
+import nodemailer from 'nodemailer';
+import * as crypto from 'crypto';
+
 
 @Injectable()
 export class AuthService {
@@ -40,9 +44,11 @@ export class AuthService {
     const passwordHash = await argon2.hash(dto.password);
     const user = this.userRepository.create({
       ...dto,
+      email: dto.email.trim().toLowerCase(),
       normalizedPhone,
       passwordHash,
-      isProviderActive: dto.activateProvider ?? false,
+      isProviderActive:false,
+      isVerified: false,
     });
 
     await this.userRepository.save(user);
@@ -74,7 +80,14 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    const otp = '1234';
+    if (user.isSuspended) {
+      throw new ForbiddenException(
+        'Your account has been suspended by an administrator.',
+      );
+    }
+
+    const otp = randomInt(1000, 10000).toString();
+    console.log(`Generated OTP for ${user.phone}: ${otp}`);  
     const codeHash = await argon2.hash(otp);
     
     const challenge = this.otpRepository.create({
@@ -136,7 +149,7 @@ export class AuthService {
   }
 
   private async generateTokens(user: User) {
-    const payload = { sub: user.id, phone: user.normalizedPhone };
+    const payload = { sub: user.id, phone: user.normalizedPhone,role:user.role };
     
     const accessToken = this.jwtService.sign(payload);
     
@@ -153,4 +166,175 @@ export class AuthService {
       user,
     };
   }
+    private async sendResetEmail(toEmail: string, code: string) {
+    const smtpUser = process.env.SMTP_USER;
+    const smtpPass = process.env.SMTP_PASS;
+
+    if (!smtpUser || !smtpPass) {
+      console.log(`[DEV PASSWORD RESET] Email: ${toEmail} | Code: ${code}`);
+      return;
+    }
+
+    const transporter = nodemailer.createTransport({
+      service: 'gmail',
+      auth: { user: smtpUser, pass: smtpPass }, // Gmail App Password
+    });
+
+    await transporter.sendMail({
+      from: `"LocalService Ethiopia" <${smtpUser}>`,
+      to: toEmail,
+      subject: 'Your Password Reset Code',
+      text: `Your password reset code is: ${code}\nIt expires in 15 minutes.`,
+    });
+  }
+
+    async forgotPassword(email: string) {
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await this.userRepository
+      .createQueryBuilder('u')
+      .where('LOWER(u.email) = :email', { email: normalizedEmail })
+      .getOne();
+
+    if (!user) {
+      return {
+        message: 'If an account with that email exists, a reset code has been sent.',
+      };
+    }
+
+    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const codeHash = crypto.createHash('sha256').update(code).digest('hex');
+
+    user.resetCodeHash = codeHash;
+    user.resetCodeExpiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+    await this.userRepository.save(user);
+
+    await this.sendResetEmail(user.email, code);
+
+    return {
+      message: 'If an account with that email exists, a reset code has been sent.',
+    };
+  }
+
+  async resetPassword(email: string, code: string, newPassword: string) {
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await this.userRepository
+      .createQueryBuilder('u')
+      .where('LOWER(u.email) = :email', { email: normalizedEmail })
+      .getOne();
+
+    if (
+      !user ||
+      !user.resetCodeHash ||
+      !user.resetCodeExpiresAt ||
+      user.resetCodeExpiresAt.getTime() < Date.now()
+    ) {
+      throw new BadRequestException('Invalid or expired reset code.');
+    }
+
+    const incomingHash = crypto
+      .createHash('sha256')
+      .update(code.trim())
+      .digest('hex');
+
+    if (incomingHash !== user.resetCodeHash) {
+      throw new BadRequestException('Invalid or expired reset code.');
+    }
+
+    
+    user.passwordHash = await argon2.hash(newPassword);
+    user.resetCodeHash = null;
+    user.resetCodeExpiresAt = null;
+    await this.userRepository.save(user);
+
+    await this.refreshRepository.update(
+      { userId: user.id, revokedAt: IsNull() },
+      { revokedAt: new Date() },
+    );
+
+    return { message: 'Password reset successful.' };
+  }
+    async requestRegisterCode(dto: RegisterDto) {
+    const normalizedPhone = normalizePhone(dto.phone); // ቀድሞ የምትጠቀመውን normalizer ተጠቀም
+    const normalizedEmail = dto.email.trim().toLowerCase();
+
+    const existing = await this.userRepository
+      .createQueryBuilder('u')
+      .where('u.normalizedPhone = :phone OR LOWER(u.email) = :email', {
+        phone: normalizedPhone,
+        email: normalizedEmail,
+      })
+      .getOne();
+
+    if (existing) {
+      throw new ConflictException('Phone number or email is already registered.');
+    }
+
+    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const codeHash = createHash('sha256').update(code).digest('hex');
+    const passwordHash = await argon2.hash(dto.password); // ወይም bcrypt.hash
+
+    const registrationToken = this.jwtService.sign(
+      {
+        type: 'register_verify',
+        codeHash,
+        payload: {
+          ...dto,
+          email: normalizedEmail,
+          passwordHash,
+        },
+      },
+      { expiresIn: '15m' },
+    );
+
+    await this.sendVerificationEmail(normalizedEmail, code);
+
+    return { registrationToken, expiresInSeconds: 900 };
+  }
+
+  async verifyRegisterCode(registrationToken: string, code: string) {
+    let decoded: any;
+    try {
+      decoded = this.jwtService.verify(registrationToken);
+    } catch {
+      throw new BadRequestException('Verification session expired. Please try again.');
+    }
+
+    if (decoded?.type !== 'register_verify') {
+      throw new BadRequestException('Invalid verification token.');
+    }
+
+    const incomingHash = createHash('sha256')
+      .update(code.trim())
+      .digest('hex');
+
+    if (incomingHash !== decoded.codeHash) {
+      throw new BadRequestException('Invalid verification code.');
+    }
+
+    // እዚህ ጋ ቀድሞ register() ላይ የነበረውን user + initialSkills መፍጠሪያ logic
+    // (passwordHash-ን በቀጥታ ተጠቅመህ) ጠርተህ AuthResponse መልስ
+    return this.register(decoded.payload);
+  }
+  private async sendVerificationEmail(toEmail: string, code: string) {
+    const smtpUser = process.env.SMTP_USER;
+    const smtpPass = process.env.SMTP_PASS;
+
+    if (!smtpUser || !smtpPass) {
+      console.log(`[DEV EMAIL VERIFY] Email: ${toEmail} | Code: ${code}`);
+      return;
+    }
+
+    const transporter = nodemailer.createTransport({
+      service: 'gmail',
+      auth: { user: smtpUser, pass: smtpPass },
+    });
+
+    await transporter.sendMail({
+      from: `"LocalService Ethiopia" <${smtpUser}>`,
+      to: toEmail,
+      subject: 'Verify Your Email - LocalService Ethiopia',
+      text: `Your email verification code is: ${code}\nIt expires in 15 minutes.`,
+    });
+  }
+
 }

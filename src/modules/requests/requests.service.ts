@@ -32,7 +32,8 @@ export class RequestsService {
       status: RequestStatus.OPEN,
     });
 
-    return this.requestRepository.save(request);
+    const saved = await this.requestRepository.save(request);
+    return this.findOne(saved.id, customerId);
   }
 
   async findAllMine(customerId: string) {

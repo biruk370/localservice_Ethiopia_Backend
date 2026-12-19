@@ -21,6 +21,15 @@ export class QuotationsService {
     private dataSource: DataSource,
   ) {}
 
+    private formatQuotation(quotation: any) {
+    return {
+      ...quotation,
+      providerName: quotation.provider?.fullName ?? '',
+      providerRating: Number(quotation.provider?.rating ?? 5),
+      providerSubCity: quotation.provider?.subCity ?? '',
+    };
+  }
+
   async submit(requestId: string, providerId: string, dto: SubmitQuotationDto) {
     const request = await this.requestRepository.findOne({ where: { id: requestId } });
     if (!request) throw new NotFoundException('Request not found');
@@ -52,15 +61,21 @@ export class QuotationsService {
       await this.requestRepository.save(request);
     }
 
-    return saved;
+    const withProvider = await this.quotationRepository.findOne({
+      where: { id: saved.id },
+      relations: { provider: true },
+    });
+
+    return this.formatQuotation(withProvider ?? saved);
   }
 
   async findAllMine(providerId: string) {
-    return this.quotationRepository.find({
+    const rows = await this.quotationRepository.find({
       where: { providerId },
-      relations: { request: true },
+      relations: { request: true, provider: true },
       order: { createdAt: 'DESC' },
     });
+    return rows.map((q) => this.formatQuotation(q));
   }
 
   async findForRequest(requestId: string, userId: string) {
@@ -71,11 +86,12 @@ export class QuotationsService {
       throw new ForbiddenException('Only the customer can see quotations for this request');
     }
 
-    return this.quotationRepository.find({
+    const rows = await this.quotationRepository.find({
       where: { requestId },
       relations: { provider: true },
       order: { createdAt: 'DESC' },
     });
+    return rows.map((q) => this.formatQuotation(q));
   }
 
   async accept(id: string, userId: string) {

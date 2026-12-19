@@ -1,8 +1,10 @@
 import { Controller, Post, Body, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
-import { RegisterDto, LoginDto, VerifyOtpDto, RefreshTokenDto } from './dto/auth.dto';
+import { RegisterDto, LoginDto, VerifyOtpDto, RefreshTokenDto, ResetPasswordDto,ForgotPasswordDto } from './dto/auth.dto';
 import { Public } from '../../common/decorators/public.decorator';
+import { VerifyRegisterDto } from './dto/verify-register.dto';
+
 
 @ApiTags('auth')
 @Controller('auth')
@@ -46,4 +48,28 @@ export class AuthController {
   logout(@Body('refreshToken') refreshToken: string) {
     return this.authService.logout(refreshToken);
   }
+    @Public()
+  @Post('forgot-password')
+  forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.authService.forgotPassword(dto.email);
+  }
+
+  @Public()
+  @Post('reset-password')
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto.email, dto.code, dto.newPassword);
+  }
+
+    @Public()
+  @Post('register/request-code')
+  requestRegisterCode(@Body() dto: RegisterDto) {
+    return this.authService.requestRegisterCode(dto);
+  }
+
+  @Public()
+  @Post('register/verify')
+  verifyRegisterCode(@Body() dto: VerifyRegisterDto) {
+    return this.authService.verifyRegisterCode(dto.registrationToken, dto.code);
+  }
+
 }
