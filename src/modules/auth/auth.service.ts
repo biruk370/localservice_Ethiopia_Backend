@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, ConflictException,BadRequestException,ForbiddenException } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ConflictException,BadRequestException,ForbiddenException, NotFoundException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
@@ -195,10 +195,8 @@ export class AuthService {
       .where('LOWER(u.email) = :email', { email: normalizedEmail })
       .getOne();
 
-    if (!user) {
-      return {
-        message: 'If an account with that email exists, a reset code has been sent.',
-      };
+        if (!user) {
+      throw new NotFoundException('No account found with that email.');
     }
 
     const code = Math.floor(100000 + Math.random() * 900000).toString();
