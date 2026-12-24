@@ -345,7 +345,42 @@ export class AuthService {
     // (passwordHash-ን በቀጥታ ተጠቅመህ) ጠርተህ AuthResponse መልስ
     return this.register(decoded.payload);
   }
-  private async sendVerificationEmail(toEmail: string, code: string) {
+    private async sendVerificationEmail(toEmail: string, code: string) {
+    const subject = 'Verify Your Email - LocalService Ethiopia';
+    const message = `Your email verification code is: ${code}\nIt expires in 15 minutes.`;
+
+    const serviceId = process.env.EMAILJS_SERVICE_ID;
+    const templateId = process.env.EMAILJS_TEMPLATE_ID;
+    const publicKey = process.env.EMAILJS_PUBLIC_KEY;
+    const privateKey = process.env.EMAILJS_PRIVATE_KEY;
+
+    if (serviceId && templateId && publicKey) {
+      const res = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          service_id: serviceId,
+          template_id: templateId,
+          user_id: publicKey,
+          accessToken: privateKey,
+          template_params: {
+            to_email: toEmail,
+            subject,
+            message,
+          },
+        }),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        console.error(`[EMAILJS VERIFY ERROR] ${res.status}: ${errText}`);
+        throw new Error('Failed to send verification email.');
+      }
+
+      console.log(`[EMAILJS] Verification email sent to ${toEmail}`);
+      return;
+    }
+
     const smtpUser = process.env.SMTP_USER;
     const smtpPass = process.env.SMTP_PASS;
 
@@ -362,8 +397,8 @@ export class AuthService {
     await transporter.sendMail({
       from: `"LocalService Ethiopia" <${smtpUser}>`,
       to: toEmail,
-      subject: 'Verify Your Email - LocalService Ethiopia',
-      text: `Your email verification code is: ${code}\nIt expires in 15 minutes.`,
+      subject,
+      text: message,
     });
   }
 
