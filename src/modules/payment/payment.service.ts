@@ -49,6 +49,19 @@ export class PaymentsService {
     const firstName = nameParts[0] || 'Customer';
     const lastName = nameParts.slice(1).join(' ') || 'User';
 
+        const safeDescription =
+      booking.serviceTitle
+        .replace(/[^a-zA-Z0-9\s._-]/g, '')
+        .trim()
+        .slice(0, 80) || 'LocalService Ethiopia booking payment';
+
+    const callbackUrl =
+      process.env.CHAPA_CALLBACK_URL ||
+      'https://localservice-ethiopia-backend.onrender.com/api/v1/payments/webhook';
+    const returnUrl =
+      process.env.CHAPA_RETURN_URL ||
+      'https://localservice-ethiopia-backend.onrender.com/api/v1/payments/return';
+
     const res = await fetch(`${this.chapaBase}/transaction/initialize`, {
       method: 'POST',
       headers: {
@@ -62,20 +75,23 @@ export class PaymentsService {
         first_name: firstName,
         last_name: lastName,
         tx_ref: txRef,
-        callback_url: process.env.CHAPA_CALLBACK_URL,
-        return_url: `${process.env.CHAPA_RETURN_URL}?tx_ref=${txRef}`,
+        callback_url: callbackUrl,
+        return_url: `${returnUrl}?tx_ref=${txRef}`,
         customization: {
           title: 'LocalService ET',
-          description: booking.serviceTitle.slice(0, 80),
+          description: safeDescription,
         },
       }),
     });
 
     const data = await res.json();
     if (!res.ok || data?.status !== 'success' || !data?.data?.checkout_url) {
-      throw new BadRequestException(
-        data?.message || 'Could not initialize Chapa payment.',
-      );
+      const msg =
+        typeof data?.message === 'string'
+          ? data.message
+          : JSON.stringify(data?.message || data);
+      console.error('[CHAPA INIT ERROR]', res.status, msg);
+      throw new BadRequestException(msg || 'Could not initialize Chapa payment.');
     }
 
     const payment = this.paymentsRepo.create({
