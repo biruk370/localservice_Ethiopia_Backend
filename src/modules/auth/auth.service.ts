@@ -166,7 +166,38 @@ export class AuthService {
       user,
     };
   }
-    private async sendResetEmail(toEmail: string, code: string) {
+  private async sendResetEmail(toEmail: string, code: string) {
+    const subject = 'Your Password Reset Code';
+    const text = `Your password reset code is: ${code}\n\nThis code expires in 15 minutes.`;
+
+    const serviceId = process.env.EMAILJS_SERVICE_ID;
+    const templateId = process.env.EMAILJS_TEMPLATE_ID;
+    const publicKey = process.env.EMAILJS_PUBLIC_KEY;
+    const privateKey = process.env.EMAILJS_PRIVATE_KEY;
+
+    if (serviceId && templateId && publicKey) {
+      const res = await fetch('https://api.emailjs.com/api/v1.0/email/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          service_id: serviceId,
+          template_id: templateId,
+          user_id: publicKey,
+          ...(privateKey ? { accessToken: privateKey } : {}),
+          template_params: {
+            to_email: toEmail,
+            subject,
+            message: text,
+          },
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.text();
+        throw new Error(`EmailJS failed (${res.status}): ${body}`);
+      }
+      return;
+    }
+
     const smtpUser = process.env.SMTP_USER;
     const smtpPass = process.env.SMTP_PASS;
 
@@ -177,16 +208,17 @@ export class AuthService {
 
     const transporter = nodemailer.createTransport({
       service: 'gmail',
-      auth: { user: smtpUser, pass: smtpPass }, // Gmail App Password
+      auth: { user: smtpUser, pass: smtpPass },
     });
 
     await transporter.sendMail({
       from: `"LocalService Ethiopia" <${smtpUser}>`,
       to: toEmail,
-      subject: 'Your Password Reset Code',
-      text: `Your password reset code is: ${code}\nIt expires in 15 minutes.`,
+      subject,
+      text,
     });
   }
+
 
     async forgotPassword(email: string) {
     const normalizedEmail = email.trim().toLowerCase();
